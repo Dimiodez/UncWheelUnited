@@ -13,18 +13,27 @@ export function validateSourceUrl(value:string){
 export function validateSeason(s:Season):Season{
  if(!s||!s.teams||!Array.isArray(s.standings)||!Array.isArray(s.weeks)||!Number.isFinite(Date.parse(s.syncedAt)))throw new Error('Invalid website league data');
  if(s.standings.some(r=>!Array.isArray(r)||r.length!==9||!s.teams[r[0]]||r.slice(1).some(n=>typeof n!=='number'||!Number.isFinite(n))))throw new Error('Invalid website standings');
- if(s.weeks.some(w=>!Number.isInteger(w.week)||!Array.isArray(w.matches)||w.matches.some(m=>m.length!==5||!s.teams[m[1]]||!s.teams[m[2]])))throw new Error('Invalid website fixtures');
+ if(s.weeks.some(w=>!Number.isInteger(w.week)||!Array.isArray(w.matches)||w.matches.some(m=>!Array.isArray(m)||m.length<5||m.length>8||!Number.isSafeInteger(m[0])||!Object.hasOwn(s.teams,m[1])||!Object.hasOwn(s.teams,m[2])||m[1]===m[2]||![m[3],m[4]].every(n=>n===null||Number.isInteger(n)&&n>=0)||(m[3]===null)!==(m[4]===null))))throw new Error('Invalid website fixtures');
  return s;
+}
+export function approvedSourceUrl(value:string){
+ const url=new URL(validateSourceUrl(value));
+ const aliases:Record<string,string>={'/pickems-app/season-data-6v6-s2.json':'s2-6v6','/pickems-app/seasons/s2-6v6.json':'s2-6v6','/pickems-app/season-data-10v10-s2.json':'s2-10v10','/pickems-app/seasons/s2-10v10.json':'s2-10v10','/pickems-app/seasons/s1-internationals.json':'s1-internationals'};
+ const competition=aliases[url.pathname];if(!competition)return url.toString();
+ url.pathname='/api/league/approved';url.search='?competition='+competition;return url.toString();
 }
 export async function fetchLeagueSeason(source:LeagueSource,fetcher:typeof fetch=fetch){
  // Cloudflare Workers does not implement redirect:"error". Manual mode keeps
  // cross-origin redirects from being followed; non-2xx responses fail below.
- const response=await fetcher(source.url,{cache:'no-store',redirect:'manual',signal:AbortSignal.timeout(5000)});
+ const feedUrl=approvedSourceUrl(source.url);
+ const response=await fetcher(feedUrl,{cache:'no-store',redirect:'manual',signal:AbortSignal.timeout(5000)});
  if(!response.ok)throw new Error(`Website returned ${response.status}`);
  const size=Number(response.headers.get('content-length')||0);
  if(size>1_000_000)throw new Error('Website feed is too large');
  const body=await response.text();if(body.length>1_000_000)throw new Error('Website feed is too large');
- return validateSeason(JSON.parse(body) as Season);
+ const season=JSON.parse(body) as Season & {key?:string};
+ const target=new URL(feedUrl);if(target.pathname==='/api/league/approved'&&season.key!==target.searchParams.get('competition'))throw Error('Website returned a different competition');
+ return validateSeason(season);
 }
 export async function resolveLeagueSource(e:Env,i:DiscordInteraction):Promise<LeagueSource|null>{
  const guild=i.guild_id??'',slug=String(i.data?.options?.find(o=>o.name==='league')?.value??'');
