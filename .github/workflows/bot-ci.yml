@@ -32,6 +32,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ufl-bot-${{ github.sha }}
+          retention-days: ${{ github.event_name == 'pull_request' && 7 || 30 }}
           path: |
             ufb-bot/dist/
             ufb-bot/wrangler.jsonc
