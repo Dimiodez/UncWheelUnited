@@ -44,25 +44,39 @@ export function houseClubStatements(db:D1Database,match:ClubMatch,clubId:string)
  const club=match.clubs.find(item=>item.id===clubId);
  const opponent=match.clubs.find(item=>item.id!==clubId);
  if(!club||!opponent||!match.id||!Number.isFinite(match.playedAt))return [];
+ // Rechecks refresh sync health; unchanged archive values do not need row writes.
  const statements=[db.prepare(`INSERT INTO house_club_matches (club_id,match_id,played_at,local_month,opponent_name,goals_for,goals_against)
   VALUES (?,?,?,?,?,?,?) ON CONFLICT(club_id,match_id) DO UPDATE SET
   played_at=excluded.played_at,local_month=excluded.local_month,opponent_name=excluded.opponent_name,
-  goals_for=excluded.goals_for,goals_against=excluded.goals_against`)
+  goals_for=excluded.goals_for,goals_against=excluded.goals_against
+  WHERE house_club_matches.played_at IS NOT excluded.played_at
+   OR house_club_matches.local_month IS NOT excluded.local_month
+   OR house_club_matches.opponent_name IS NOT excluded.opponent_name
+   OR house_club_matches.goals_for IS NOT excluded.goals_for
+   OR house_club_matches.goals_against IS NOT excluded.goals_against`)
   .bind(clubId,match.id,match.playedAt,centralMonth(match.playedAt),opponent.name,club.score,opponent.score)];
  for(const player of club.players.filter(item=>item.human&&item.id)){
   statements.push(db.prepare(`INSERT INTO house_club_players (club_id,player_id,latest_name,first_seen_at,last_seen_at)
    VALUES (?,?,?,?,?) ON CONFLICT(club_id,player_id) DO UPDATE SET
    latest_name=CASE WHEN excluded.last_seen_at>=last_seen_at THEN excluded.latest_name ELSE latest_name END,
-   first_seen_at=MIN(first_seen_at,excluded.first_seen_at),last_seen_at=MAX(last_seen_at,excluded.last_seen_at)`)
+   first_seen_at=MIN(first_seen_at,excluded.first_seen_at),last_seen_at=MAX(last_seen_at,excluded.last_seen_at)
+   WHERE excluded.first_seen_at<house_club_players.first_seen_at
+    OR excluded.last_seen_at>house_club_players.last_seen_at
+    OR (excluded.last_seen_at>=house_club_players.last_seen_at AND house_club_players.latest_name IS NOT excluded.latest_name)`)
    .bind(clubId,player.id,player.name,match.playedAt,match.playedAt));
   statements.push(db.prepare(`INSERT INTO house_club_appearances (club_id,match_id,player_id,player_name,goals,assists,rating)
    VALUES (?,?,?,?,?,?,?) ON CONFLICT(club_id,match_id,player_id) DO UPDATE SET
    player_name=excluded.player_name,goals=excluded.goals,assists=excluded.assists,
-   rating=excluded.rating`)
+   rating=excluded.rating
+   WHERE house_club_appearances.player_name IS NOT excluded.player_name
+    OR house_club_appearances.goals IS NOT excluded.goals
+    OR house_club_appearances.assists IS NOT excluded.assists
+    OR house_club_appearances.rating IS NOT excluded.rating`)
    .bind(clubId,match.id,player.id,player.name,nonnegativeStat(player.stats[2]),nonnegativeStat(player.stats[4]),validRating(player.stats[1])));
  }
  statements.push(db.prepare(`INSERT INTO house_club_match_details (club_id,match_id,details_json) VALUES (?,?,?)
-  ON CONFLICT(club_id,match_id) DO UPDATE SET details_json=excluded.details_json`)
+  ON CONFLICT(club_id,match_id) DO UPDATE SET details_json=excluded.details_json
+  WHERE house_club_match_details.details_json IS NOT excluded.details_json`)
   .bind(clubId,match.id,JSON.stringify({...match,clubs:match.clubs.map(team=>({...team,players:team.players.filter(player=>player.human)}))})));
  return statements;
 }

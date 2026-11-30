@@ -8,6 +8,7 @@ import type {ClubMatch} from '../src/match-watchers';
 import type {Env} from '../src/types';
 
 function testDatabase(){
+ const writeCounts={house:0};
  const sqlite=new DatabaseSync(':memory:');
  sqlite.exec(readFileSync(new URL('../migrations/0028_sandy_bums_history.sql',(import.meta as unknown as {url:string}).url),'utf8'));
  sqlite.exec(readFileSync(new URL('../migrations/0030_mountains_history.sql',(import.meta as unknown as {url:string}).url),'utf8'));
@@ -16,13 +17,13 @@ function testDatabase(){
   bind(...values:unknown[]){
    const statement=sqlite.prepare(sql);
    return {
-    run:async()=>({meta:{changes:Number(statement.run(...values as []).changes)}}),
+    run:async()=>{const changes=Number(statement.run(...values as []).changes);if(/^INSERT INTO house_club_(?:matches|players|appearances|match_details)\b/.test(sql))writeCounts.house+=changes;return {meta:{changes}};},
     all:async()=>({results:statement.all(...values as [])}),
     first:async()=>statement.get(...values as [])??null,
    };
   },
  });
- return {prepare,batch:async(statements:Array<{run:()=>Promise<unknown>}>)=>{for(const statement of statements)await statement.run();}} as unknown as D1Database;
+ return {prepare,writeCounts,batch:async(statements:Array<{run:()=>Promise<unknown>}>)=>{for(const statement of statements)await statement.run();}} as unknown as D1Database & {writeCounts:{house:number}};
 }
 
 const match=(id:string,playedAt:number,players:Array<{id:string;name:string;goals:number;assists:number;rating:string}>,clubId='43521'):ClubMatch=>({
@@ -172,5 +173,41 @@ describe('house-team regular competition feeds',()=>{
   await expect(syncSandyBums(env,now+300000)).rejects.toThrow(/playoffMatch.*503/);
   const data=await(await sandyBumsArchive(env,'2026-11')).json() as {matches:Array<{match_id:string}>;syncDelayed:boolean;lastSyncedAt:number};
   expect(data.matches.map(m=>m.match_id)).toEqual(['saved']);expect(data.syncDelayed).toBe(true);expect(data.lastSyncedAt).toBe(now);
+ });
+});
+
+describe('house archive write budget',()=>{
+ it.each(['43521','96510'])('writes no unchanged match, appearance, player or details rows for club %s',async clubId=>{
+  const DB=testDatabase(),env={DB} as Env,now=Date.parse('2026-11-29T20:00:00Z');
+  const saved=match('stable',now,[{id:'one',name:'One',goals:2,assists:1,rating:'8.0'},{id:'two',name:'Two',goals:0,assists:0,rating:'3.0'}],clubId);
+  const feed=async()=>[saved];
+  await syncHouseClub(env,clubId,'House club',now,feed);expect(DB.writeCounts.house).toBe(6);
+  const written=DB.writeCounts.house;
+  await syncHouseClub(env,clubId,'House club',now+300000,feed);
+  await syncHouseClub(env,clubId,'House club',now+600000,feed);
+  expect(DB.writeCounts.house).toBe(written);
+  const data=await(await (clubId==='43521'?sandyBumsArchive:mountainsArchive)(env,'all')).json() as {matches:unknown[];players:Array<{appearances:number}>;lastSyncedAt:number};
+  expect(data.matches).toHaveLength(1);expect(data.players.map(p=>p.appearances)).toEqual([1,1]);expect(data.lastSyncedAt).toBe(now+600000);
+ });
+ it('still accepts corrected scores, names, goals, assists and null-to-valid ratings, then skips repeats',async()=>{
+  const DB=testDatabase(),env={DB} as Env,now=Date.parse('2026-11-29T20:00:00Z');
+  const saved=match('correction',now,[{id:'one',name:'Old name',goals:1,assists:0,rating:'3.0'}]);
+  await syncSandyBums(env,now,async()=>[saved]);
+  const corrected=match('correction',now,[{id:'one',name:'New name',goals:3,assists:2,rating:'9.0'}]);corrected.clubs[0].score=3;corrected.clubs[1].name='Corrected opponent';
+  await syncSandyBums(env,now+300000,async()=>[corrected]);
+  const data=await(await sandyBumsArchive(env,'all')).json() as {matches:Array<{goals_for:number;opponent_name:string}>;players:Array<{latest_name:string;goals:number;assists:number;average_rating:number}>};
+  expect(data.matches[0]).toMatchObject({goals_for:3,opponent_name:'Corrected opponent'});expect(data.players[0]).toMatchObject({latest_name:'New name',goals:3,assists:2,average_rating:9});
+  const written=DB.writeCounts.house;await syncSandyBums(env,now+600000,async()=>[corrected]);expect(DB.writeCounts.house).toBe(written);
+  const disconnected=match('correction',now,[{id:'one',name:'New name',goals:3,assists:2,rating:'3.0'}]);disconnected.clubs[0].score=3;disconnected.clubs[1].name='Corrected opponent';
+  await syncSandyBums(env,now+900000,async()=>[disconnected]);
+  const invalid=await(await sandyBumsArchive(env,'all')).json() as {players:Array<{average_rating:number|null}>};expect(invalid.players[0].average_rating).toBe(null);
+ });
+ it('backfills older appearances without reverting the newest player name',async()=>{
+  const DB=testDatabase(),env={DB} as Env,now=Date.parse('2026-11-29T20:00:00Z');
+  const newer=match('newer',now,[{id:'one',name:'Current name',goals:1,assists:0,rating:'8.0'}]);
+  const older=match('older',now-86400000,[{id:'one',name:'Old name',goals:2,assists:1,rating:'7.0'}]);
+  await syncSandyBums(env,now,async()=>[newer]);await syncSandyBums(env,now+300000,async()=>[older,newer]);
+  const data=await(await sandyBumsArchive(env,'all')).json() as {players:Array<{latest_name:string;appearances:number;goals:number}>};expect(data.players[0]).toMatchObject({latest_name:'Current name',appearances:2,goals:3});
+  const written=DB.writeCounts.house;await syncSandyBums(env,now+600000,async()=>[older,newer]);expect(DB.writeCounts.house).toBe(written);
  });
 });
