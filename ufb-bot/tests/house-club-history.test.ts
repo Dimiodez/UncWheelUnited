@@ -23,8 +23,10 @@ function testDatabase(){
    };
   },
  });
- return {prepare,writeCounts,batch:async(statements:Array<{run:()=>Promise<unknown>}>)=>{for(const statement of statements)await statement.run();}} as unknown as D1Database & {writeCounts:{house:number}};
+ return {prepare,writeCounts,batch:async(statements:Array<{run:()=>Promise<unknown>}>)=>{for(const statement of statements)await statement.run();}} as unknown as D1Database;
 }
+
+const houseWrites=(db:D1Database)=>(db as unknown as {writeCounts:{house:number}}).writeCounts.house;
 
 const match=(id:string,playedAt:number,players:Array<{id:string;name:string;goals:number;assists:number;rating:string}>,clubId='43521'):ClubMatch=>({
  id,playedAt,clubs:[
@@ -181,11 +183,11 @@ describe('house archive write budget',()=>{
   const DB=testDatabase(),env={DB} as Env,now=Date.parse('2026-11-29T20:00:00Z');
   const saved=match('stable',now,[{id:'one',name:'One',goals:2,assists:1,rating:'8.0'},{id:'two',name:'Two',goals:0,assists:0,rating:'3.0'}],clubId);
   const feed=async()=>[saved];
-  await syncHouseClub(env,clubId,'House club',now,feed);expect(DB.writeCounts.house).toBe(6);
-  const written=DB.writeCounts.house;
+  await syncHouseClub(env,clubId,'House club',now,feed);expect(houseWrites(DB)).toBe(6);
+  const written=houseWrites(DB);
   await syncHouseClub(env,clubId,'House club',now+300000,feed);
   await syncHouseClub(env,clubId,'House club',now+600000,feed);
-  expect(DB.writeCounts.house).toBe(written);
+  expect(houseWrites(DB)).toBe(written);
   const data=await(await (clubId==='43521'?sandyBumsArchive:mountainsArchive)(env,'all')).json() as {matches:unknown[];players:Array<{appearances:number}>;lastSyncedAt:number};
   expect(data.matches).toHaveLength(1);expect(data.players.map(p=>p.appearances)).toEqual([1,1]);expect(data.lastSyncedAt).toBe(now+600000);
  });
@@ -197,7 +199,7 @@ describe('house archive write budget',()=>{
   await syncSandyBums(env,now+300000,async()=>[corrected]);
   const data=await(await sandyBumsArchive(env,'all')).json() as {matches:Array<{goals_for:number;opponent_name:string}>;players:Array<{latest_name:string;goals:number;assists:number;average_rating:number}>};
   expect(data.matches[0]).toMatchObject({goals_for:3,opponent_name:'Corrected opponent'});expect(data.players[0]).toMatchObject({latest_name:'New name',goals:3,assists:2,average_rating:9});
-  const written=DB.writeCounts.house;await syncSandyBums(env,now+600000,async()=>[corrected]);expect(DB.writeCounts.house).toBe(written);
+  const written=houseWrites(DB);await syncSandyBums(env,now+600000,async()=>[corrected]);expect(houseWrites(DB)).toBe(written);
   const disconnected=match('correction',now,[{id:'one',name:'New name',goals:3,assists:2,rating:'3.0'}]);disconnected.clubs[0].score=3;disconnected.clubs[1].name='Corrected opponent';
   await syncSandyBums(env,now+900000,async()=>[disconnected]);
   const invalid=await(await sandyBumsArchive(env,'all')).json() as {players:Array<{average_rating:number|null}>};expect(invalid.players[0].average_rating).toBe(null);
@@ -208,6 +210,6 @@ describe('house archive write budget',()=>{
   const older=match('older',now-86400000,[{id:'one',name:'Old name',goals:2,assists:1,rating:'7.0'}]);
   await syncSandyBums(env,now,async()=>[newer]);await syncSandyBums(env,now+300000,async()=>[older,newer]);
   const data=await(await sandyBumsArchive(env,'all')).json() as {players:Array<{latest_name:string;appearances:number;goals:number}>};expect(data.players[0]).toMatchObject({latest_name:'Current name',appearances:2,goals:3});
-  const written=DB.writeCounts.house;await syncSandyBums(env,now+600000,async()=>[older,newer]);expect(DB.writeCounts.house).toBe(written);
+  const written=houseWrites(DB);await syncSandyBums(env,now+600000,async()=>[older,newer]);expect(houseWrites(DB)).toBe(written);
  });
 });
