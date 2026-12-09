@@ -11,7 +11,7 @@ const AUTO_FEED_LOOKBACK_MS=15*60*1000;
 export const humanRows=(club:ClubMatch['clubs'][number])=>club.players.filter(p=>p.human).map(p=>[p.motm?`★ ${p.name}`:p.name,p.stats[0],p.stats[1],p.stats[2],p.stats[3],p.stats[4],p.stats[9],p.stats[10],p.stats[11],p.stats[13]]);
 export type LinkedTeam={id:number;name:string;manager_discord_id:string;ea_club_id:string|null;ea_platform:string|null;ea_crest_url:string|null};
 type Watch={id:number;guild_id:string;channel_id:string;created_by:string;kind:string;team_a:number;team_b:number|null;started_at:number;deadline:number;last_match_at:number;background:string;selected_match:string|null;idle_ms:number};
-export type ClubMatch={id:string;playedAt:number;clubs:Array<{id:string;name:string;score:number;players:Array<{id:string;name:string;human:boolean;motm?:boolean;stats:string[]}>}>};
+export type ClubMatch={id:string;playedAt:number;secondsPlayed?:number;clubs:Array<{id:string;name:string;score:number;players:Array<{id:string;name:string;human:boolean;motm?:boolean;secondsPlayed?:number;stats:string[]}>}>};
 export type MatchFeed=(team:LinkedTeam)=>Promise<ClubMatch[]>;
 type RelayRecord=Record<string,unknown>;
 const options=(i:DiscordInteraction)=>i.data?.name==='automode'?i.data.options?.[0]?.options:i.data?.options;
@@ -39,7 +39,7 @@ export async function publishRecentPreview(e:Env,i:DiscordInteraction){
   const wait=await consumeCooldown(e,i,`recent-sheet:${chosen.selected.id}`,30);if(wait)throw new Error(`Please wait ${wait} seconds before generating another match sheet.`);
   const match=(await liveFeed(e)(chosen.selected)).find(m=>m.id===chosen.matchId);if(!match)throw new Error('That match is no longer available from the recent FC27 feed.');
   const club=match.clubs.find(c=>c.id===chosen.selected.ea_club_id),opponent=match.clubs.find(c=>c.id!==chosen.selected.ea_club_id);if(!club||!opponent)throw new Error('The selected FC27 match does not include this club.');
-  const background=randomBackground(),image=await png(e,background,club,opponent,false,chosen.selected.ea_crest_url),form=new FormData(),filename=`ufb-${chosen.selected.id}-${match.id}.png`;
+  const background=randomBackground(),image=await png(e,background,club,opponent,false,chosen.selected.ea_crest_url,match.secondsPlayed),form=new FormData(),filename=`ufb-${chosen.selected.id}-${match.id}.png`;
   form.set('payload_json',JSON.stringify({content:`Private preview · **${club.name} ${club.score}–${opponent.score} ${opponent.name}**\nChoose where to publish it. Nothing is public until you select a channel.`,flags:64,allowed_mentions:{parse:[]},attachments:[{id:0,filename}],components:[{type:1,components:[{type:8,custom_id:`recent-publish:${chosen.selected.id}:${match.id}:${chosen.owner}:${background}`,placeholder:'Publish to a Discord channel',channel_types:[0,5],min_values:1,max_values:1}]}]}));
   form.set('files[0]',new Blob([image.buffer as ArrayBuffer],{type:'image/png'}),filename);
   const response=await fetch(endpoint,{method:'PATCH',body:form,signal:AbortSignal.timeout(20000)});if(!response.ok)throw new Error(`Discord preview returned ${response.status}`);
@@ -93,7 +93,8 @@ function relayPlayers(value:unknown,clubId:string){
   const passAttempts=integer(player.passes??player.passattempts),passesMade=integer(player.passesCompleted??player.passesmade);
   const tackleAttempts=integer(player.tackles??player.tackleattempts),tacklesMade=integer(player.tacklesWon??player.tacklesmade);
   const rating=numeric(player.rating);
-  return {id:scalar(player.playerId)||key,name:scalar(player.name??player.playername??player.vProName)||'Unknown player',human:true,motm:integer(player.manOfTheMatch??player.mom)===1,stats:[position(player.position??player.pos??player.vProPosition),rating?rating.toFixed(1):unavailable,String(integer(player.goals)),String(integer(player.shots)),String(integer(player.assists)),unavailable,unavailable,unavailable,unavailable,ratio(passesMade,passAttempts),ratio(tacklesMade,tackleAttempts),player.interceptions==null?unavailable:String(integer(player.interceptions)),unavailable,String(integer(player.saves))]};
+  const secondsPlayed=Number(player.secondsPlayed);
+  return {secondsPlayed:Number.isSafeInteger(secondsPlayed)&&secondsPlayed>0?secondsPlayed:undefined,id:scalar(player.playerId)||key,name:scalar(player.name??player.playername??player.vProName)||'Unknown player',human:true,motm:integer(player.manOfTheMatch??player.mom)===1,stats:[position(player.position??player.pos??player.vProPosition),rating?rating.toFixed(1):unavailable,String(integer(player.goals)),String(integer(player.shots)),String(integer(player.assists)),unavailable,unavailable,unavailable,unavailable,ratio(passesMade,passAttempts),ratio(tacklesMade,tackleAttempts),player.interceptions==null?unavailable:String(integer(player.interceptions)),unavailable,String(integer(player.saves))]};
  });
 }
 
@@ -103,7 +104,9 @@ export function normalizeFc27Matches(raw:unknown):ClubMatch[]{
   const match=record(value);if(!match)throw new Error('Invalid FC27 match');
   const clubs=record(match.clubs);if(!clubs||Object.keys(clubs).length!==2)throw new Error('Invalid FC27 clubs');
   const played=numeric(match.timestamp??match.playedAt);
-  return {id:scalar(match.matchId??match.id),playedAt:played<1_000_000_000_000?played*1000:played,clubs:Object.entries(clubs).map(([key,value])=>{const club=record(value);if(!club)throw new Error('Invalid FC27 club');const id=scalar(club.clubId)||key;return {id,name:scalar(club.clubName??club.name??record(club.details)?.name)||'Unknown club',score:integer(club.score??club.goals),players:relayPlayers(match.players,id)};})};
+  const normalizedClubs=Object.entries(clubs).map(([key,value])=>{const club=record(value);if(!club)throw new Error('Invalid FC27 club');const id=scalar(club.clubId)||key;return {id,name:scalar(club.clubName??club.name??record(club.details)?.name)||'Unknown club',score:integer(club.score??club.goals),players:relayPlayers(match.players,id)};});
+  const secondsPlayed=Math.max(0,...normalizedClubs.flatMap(club=>club.players.map(player=>player.secondsPlayed??0)));
+  return {secondsPlayed:secondsPlayed||undefined,id:scalar(match.matchId??match.id),playedAt:played<1_000_000_000_000?played*1000:played,clubs:normalizedClubs};
  }));
 }
 
@@ -154,11 +157,11 @@ async function send(e:Env,channel:string,content:string,files:Array<{name:string
  const response=await fetch(`https://discord.com/api/v10/channels/${channel}/messages`,{method:'POST',headers:{authorization:`Bot ${e.DISCORD_BOT_TOKEN}`},body:form,signal:AbortSignal.timeout(20000)});if(!response.ok)throw new Error(`Discord post returned ${response.status}`);return (await response.json() as {id:string}).id;
 }
 async function crestData(url?:string|null){if(!url)return undefined;try{const parsed=new URL(url);if(parsed.protocol!=='https:'||!['eafc24.content.easports.com','www.uncfutbolleague.com','uncfutbolleague.com'].includes(parsed.hostname))return undefined;const response=await fetch(parsed,{signal:AbortSignal.timeout(5000)});const mime=response.headers.get('content-type')?.split(';')[0]??'';if(!response.ok||!['image/png','image/jpeg','image/webp'].includes(mime))return undefined;const bytes=new Uint8Array(await response.arrayBuffer());if(bytes.length>1000000)return undefined;let binary='';for(let n=0;n<bytes.length;n+=8192)binary+=String.fromCharCode(...bytes.subarray(n,n+8192));return `data:${mime};base64,${btoa(binary)}`;}catch{return undefined;}}
-export async function png(e:Env,background:string,club:ClubMatch['clubs'][number],opponent:ClubMatch['clubs'][number],demo:boolean,crestUrl?:string|null){
+export async function png(e:Env,background:string,club:ClubMatch['clubs'][number],opponent:ClubMatch['clubs'][number],demo:boolean,crestUrl?:string|null,secondsPlayed?:number){
  const response=await e.ASSETS.fetch(`https://assets.local/${background}.png`);if(!response.ok)throw new Error('Stat background unavailable');const bytes=new Uint8Array(await response.arrayBuffer());let binary='';for(let n=0;n<bytes.length;n+=8192)binary+=String.fromCharCode(...bytes.subarray(n,n+8192));
  const players=humanRows(club);if(!players.length)throw new Error('No verified human-player stats available');if(players.length>11)throw new Error('Unexpected number of human players');
  const {default:puppeteer}=await import('../runtime/node_modules/@cloudflare/puppeteer/lib/esm/puppeteer/puppeteer-cloudflare.js');const browser=await puppeteer.launch(e.BROWSER);
- try{const page=await browser.newPage();await page.setViewport({width:1920,height:1080,deviceScaleFactor:1});const svg=statSheetSvg(club.name,opponent.name,`${club.score} — ${opponent.score}`,players,demo,'data:image/png;base64,'+btoa(binary),await crestData(crestUrl),club.players.find(player=>player.motm)?.name);await page.setContent(`<html><body style="margin:0">${svg}</body></html>`,{waitUntil:'load'});return new Uint8Array(await page.screenshot({type:'png'}));}finally{await browser.close();}
+ try{const page=await browser.newPage();await page.setViewport({width:1920,height:1080,deviceScaleFactor:1});const svg=statSheetSvg(club.name,opponent.name,`${club.score} — ${opponent.score}`,players,demo,'data:image/png;base64,'+btoa(binary),await crestData(crestUrl),club.players.find(player=>player.motm)?.name,secondsPlayed);await page.setContent(`<html><body style="margin:0">${svg}</body></html>`,{waitUntil:'load'});return new Uint8Array(await page.screenshot({type:'png'}));}finally{await browser.close();}
 }
 const demoMatch=(w:Watch,a:LinkedTeam,b:LinkedTeam|null):ClubMatch=>({id:`demo-${w.id}`,playedAt:Date.now(),clubs:[a,b??{...a,id:-1,name:'Demo opponent'}].map((t,n)=>({id:`demo-${t.id}`,name:t.name,score:n===0?3:1,players:Array.from({length:6},(_,j)=>({id:`demo-${t.id}-${j}`,name:`Demo Player ${j+1}`,human:true,motm:j===2&&n===0,stats:[['CAM','CM','ST','CDM','CB','GK'][j],j===2&&n===0?'9.4':'8.0',String(j===2?2:j===0?1:0),'3','1','0','2','5','3 / 2','24 / 30 (80%)','2 / 4 (50%)','2','1',j===5?'5':'—']}))}))});
 export async function pollWatchers(e:Env,feed:MatchFeed=liveFeed(e),post=send,render=png,now=Date.now()){
@@ -177,7 +180,7 @@ export async function pollWatchers(e:Env,feed:MatchFeed=liveFeed(e),post=send,re
    for(let n=0;n<ids.length;n++){const club=m.clubs.find(c=>c.id===ids[n]),opponent=m.clubs.find(c=>c.id!==ids[n]);if(!club||!opponent)throw new Error('Match club mismatch');const teamId=n===0?a.id:b!.id;
     // Reserve before sending; ambiguous network failures are never blindly reposted.
     const exists=await e.DB.prepare('SELECT status FROM stat_deliveries WHERE guild_id=? AND channel_id=? AND match_id=? AND team_id=?').bind(w.guild_id,w.channel_id,m.id,teamId).first<{status:string}>();if(exists)continue;
-    const linked=n===0?a:b!;const image=await render(e,selectedBackground,club,opponent,w.kind==='demo',linked.ea_crest_url);const reserved=await e.DB.prepare('INSERT OR IGNORE INTO stat_deliveries(guild_id,channel_id,match_id,team_id) VALUES (?,?,?,?)').bind(w.guild_id,w.channel_id,m.id,teamId).run();if(!reserved.meta.changes)continue;
+    const linked=n===0?a:b!;const image=await render(e,selectedBackground,club,opponent,w.kind==='demo',linked.ea_crest_url,m.secondsPlayed);const reserved=await e.DB.prepare('INSERT OR IGNORE INTO stat_deliveries(guild_id,channel_id,match_id,team_id) VALUES (?,?,?,?)').bind(w.guild_id,w.channel_id,m.id,teamId).run();if(!reserved.meta.changes)continue;
     const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(`${w.guild_id}:${w.channel_id}:${m.id}:${teamId}`));const nonce=Array.from(new Uint8Array(digest)).map(b=>b.toString(16).padStart(2,'0')).join('').slice(0,24);
     const msg=await post(e,w.channel_id,`${w.kind==='demo'?'DEMO · Fictional statistics · ':''}${club.name} ${club.score}–${opponent.score} ${opponent.name} · ${club.name} human-player stats`,[{name:`ufb-${teamId}.png`,bytes:image}],nonce);await e.DB.prepare("UPDATE stat_deliveries SET status='sent',message_id=? WHERE guild_id=? AND channel_id=? AND match_id=? AND team_id=?").bind(msg,w.guild_id,w.channel_id,m.id,teamId).run();delivered=true;
    }
