@@ -1,0 +1,55 @@
+.fixture-rounds {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.fixture-round {
+  min-width: 0;
+  border: 1px solid var(--line, #36516d);
+  border-radius: 8px;
+}
+.fixture-round summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 42px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+.fixture-round summary strong::before {
+  content: "▸";
+  display: inline-block;
+  margin-inline-end: 8px;
+}
+.fixture-round[open] summary strong::before { transform: rotate(90deg); }
+.fixture-round summary span,
+.fixture-round .fixture-round-byes {
+  color: var(--muted, #9baecc);
+  font-size: 11px;
+}
+.fixture-round[open] summary { border-bottom: 1px solid var(--line, #36516d); }
+.fixture-round .league-fixtures,
+.fixture-round .group-fixtures {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  max-height: none;
+  overflow: visible;
+  padding: 6px 8px;
+}
+.fixture-round :is(.league-fixtures, .group-fixtures) > div {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 32px 10px 32px minmax(0, 1fr);
+  gap: 4px;
+  align-items: center;
+}
+.fixture-round :is(.league-fixtures, .group-fixtures) span {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+}
+.fixture-round :is(.league-fixtures, .group-fixtures) span:last-child { text-align: right; }
+.fixture-round :is(.league-fixtures, .group-fixtures) input { width: 100%; min-height: 34px; padding-inline: 0; }
+.fixture-round .fixture-round-byes { margin: 0; padding: 0 8px 8px; overflow-wrap: anywhere; }
