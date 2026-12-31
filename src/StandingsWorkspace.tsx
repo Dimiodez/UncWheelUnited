@@ -1,3 +1,4 @@
+import TournamentFixtureRounds from "./TournamentFixtureRounds";
 import { useState } from "react";
 import { createBracket, fillBracketScores, roundName, setBracketScore } from "./core/bracket";
 import type { BracketRounds } from "./core/bracket";
@@ -180,7 +181,7 @@ export default function StandingsWorkspace() {
         const table = calculateGroupStandings(group, fixtures);
         return <article className="group-card" key={groupIndex}><h3>Group {String.fromCharCode(65 + groupIndex)}</h3>
           <div className="group-table"><div className="table-head"><span>#</span><span>Entrant</span><span>P</span><span>GD</span><span>Pts</span></div>{table.map((row, index) => <div className={index < qualifiersPerGroup ? "qualifying" : ""} key={row.name}><span>{index + 1}</span><strong>{row.name}</strong><span>{row.played}</span><span>{row.goalDifference > 0 ? `+${row.goalDifference}` : row.goalDifference}</span><b>{row.points}</b></div>)}</div>
-          <div className="group-fixtures">{fixtures.map((fixture) => <div key={fixture.id}><span>{fixture.home}</span><input aria-label={`${fixture.home} score`} type="text" inputMode="numeric" pattern="[0-9]*" maxLength={2} value={fixture.homeScore} onChange={(event) => updateGroupScore(fixture.id, "home", event.target.value)} /><em>–</em><input aria-label={`${fixture.away} score`} type="text" inputMode="numeric" pattern="[0-9]*" maxLength={2} value={fixture.awayScore} onChange={(event) => updateGroupScore(fixture.id, "away", event.target.value)} /><span>{fixture.away}</span></div>)}</div>
+          <TournamentFixtureRounds matches={fixtures} entrants={group} updateScore={updateGroupScore} rowClass="group-fixtures" />
         </article>;
       })}</div>
     </section>

@@ -1,9 +1,12 @@
+import { leagueFixtures } from "./tournamentRounds";
+
 export type LeagueFixture = {
   id: string;
   home: string;
   away: string;
   homeScore: string;
   awayScore: string;
+  round?: number;
 };
 
 export type LeagueRow = {
@@ -31,21 +34,13 @@ export const validGameCounts = (entrantCount: number) => Array.from({ length: en
 
 export const createLeagueFixtures = (names: string[], gamesPerPlayer: number, random = Math.random): LeagueFixture[] => {
   const entrants = shuffle(names.map((name) => name.trim()).filter(Boolean), random);
-  const edges = new Set<string>();
-  const fixtures: LeagueFixture[] = [];
-  const addEdge = (a: number, b: number) => {
-    const key = [a, b].sort((left, right) => left - right).join("-");
-    if (edges.has(key)) return;
-    edges.add(key);
-    fixtures.push({ id: `l-${key}`, home: entrants[a], away: entrants[b], homeScore: "", awayScore: "" });
-  };
-  for (let distance = 1; distance <= Math.floor(gamesPerPlayer / 2); distance += 1) {
-    for (let index = 0; index < entrants.length; index += 1) addEdge(index, (index + distance) % entrants.length);
-  }
-  if (gamesPerPlayer % 2 === 1) {
-    for (let index = 0; index < entrants.length / 2; index += 1) addEdge(index, index + entrants.length / 2);
-  }
-  return fixtures;
+  return leagueFixtures(entrants, gamesPerPlayer, (home, away) => ({
+    id: `l-${Math.min(home, away)}-${Math.max(home, away)}`,
+    home: entrants[home],
+    away: entrants[away],
+    homeScore: "",
+    awayScore: "",
+  }));
 };
 
 export const calculateLeagueTable = (names: string[], fixtures: LeagueFixture[]): LeagueRow[] => {

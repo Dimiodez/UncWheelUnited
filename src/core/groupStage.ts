@@ -1,3 +1,5 @@
+import { attachRounds } from "./tournamentRounds";
+
 export type GroupFixture = {
   id: string;
   groupIndex: number;
@@ -5,6 +7,7 @@ export type GroupFixture = {
   away: string;
   homeScore: string;
   awayScore: string;
+  round?: number;
 };
 
 export type GroupStage = {
@@ -35,7 +38,7 @@ const shuffle = <T,>(items: T[], random: () => number) => {
 
 export const createGroupStageFromGroups = (groups: string[][], doubleElimination = false): GroupStage => {
   const copiedGroups = groups.map((group) => [...group]);
-  const fixtures = copiedGroups.flatMap((group, groupIndex) => group.flatMap((home, homeIndex) => group.slice(homeIndex + 1).flatMap((away, awayIndex) => {
+  const fixtures = copiedGroups.flatMap((group, groupIndex) => attachRounds(group.flatMap((home, homeIndex) => group.slice(homeIndex + 1).flatMap((away, awayIndex) => {
     const pairingId = `${homeIndex}-${homeIndex + awayIndex + 1}`;
     const firstFixture: GroupFixture = {
       id: `g${groupIndex}-m${pairingId}-1`,
@@ -52,7 +55,7 @@ export const createGroupStageFromGroups = (groups: string[][], doubleElimination
       home: away,
       away: home
     }];
-  })));
+  })), group));
   return { groups: copiedGroups, fixtures };
 };
 
